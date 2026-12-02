@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>스마트 운동 횟수 측정기</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Chart.js (운동 기록 시각화 그래프) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Canvas Confetti (목표 달성 축하 효과) -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <!-- Tone.js (효과음 생성용) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans KR', sans-serif;
+      background-color: #0f172a; /* Slate 900 */
+      color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    /* 숫자 카운트업/펄스 애니메이션 */
+    @keyframes popScale {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.15); color: #38bdf8; }
+      100% { transform: scale(1); }
+    }
+    .animate-pop {
+      animation: popScale 0.25s ease-out;
+    }
+    /* 목표 달성 배지 빛남 효과 */
+    @keyframes glowPulse {
+      0%, 100% { box-shadow: 0 0 15px rgba(16, 185, 129, 0.5); }
+      50% { box-shadow: 0 0 28px rgba(16, 185, 129, 0.9); }
+    }
+    .goal-achieved-glow {
+      animation: glowPulse 2s infinite;
+    }
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #1e293b;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-start pb-12">
+
+  <!-- 상단 앱 바 -->
+  <header class="w-full max-w-md bg-slate-900/90 backdrop-blur-md sticky top-0 z-30 border-b border-slate-800 px-4 py-3.5 flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20">
+        <i class="fa-solid fa-dumbbell text-white text-base"></i>
+      </div>
+      <div>
+        <h1 class="font-bold text-base tracking-tight text-white leading-none">Smart Counter</h1>
+        <span class="text-[11px] text-slate-400 font-medium">스마트 운동 측정기</span>
+      </div>
+    </div>
+
+    <!-- BLE 연결 상태 및 버튼 -->
+    <button id="bleConnectBtn" onclick="toggleBLEConnection()" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition active:scale-95">
+      <span id="bleIndicator" class="w-2 h-2 rounded-full bg-amber-400"></span>
+      <span id="bleStatusText">기기 연결</span>
+    </button>
+  </header>
+
+  <!-- 메인 컨테이너 (모바일 뷰 최적화) -->
+  <main class="w-full max-w-md px-4 pt-4 space-y-5">
+
+    <!-- 1. 운동 설정 카드 (종목, 장소, 목표) -->
+    <section class="bg-slate-800/80 border border-slate-700/80 rounded-2xl p-4 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+          <i class="fa-solid fa-sliders text-cyan-400"></i> 운동 및 목표 설정
+        </h2>
+        <span id="modeBadge" class="text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">
+          시뮬레이션 테스트 모드
+        </span>
+      </div>
+
+      <!-- 운동 종목 직접 입력 -->
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="exerciseInput" class="block text-xs text-slate-400 font-medium">운동 종목 (자유 입력)</label>
+          <span class="text-[11px] text-cyan-400/80">원하는 운동명을 직접 적어주세요</span>
+        </div>
+        <div class="relative">
+          <input type="text" id="exerciseInput" value="" placeholder="예: 푸쉬업, 덤벨 컬, 버피테스트, 런지..." oninput="handleExerciseInput()"
+            class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition">
+          <button type="button" onclick="clearExerciseInput()" title="입력 지우기" class="text-slate-500 hover:text-slate-300 text-xs absolute right-3.5 top-3">
+            <i class="fa-solid fa-circle-xmark"></i>
+          </button>
+        </div>
+        <!-- 내가 직접 입력해 저장했던 최근 운동 종목 태그 (자동 생성) -->
+        <div id="recentExerciseTags" class="flex flex-wrap gap-1.5 mt-2">
+          <!-- JS로 동적 렌더링 -->
+        </div>
+      </div>
+
+      <!-- 운동 장소 & 목표 횟수 (2열 배치) -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <!-- 운동 장소 -->
+        <div>
+          <label class="block text-xs text-slate-400 mb-1.5 font-medium">운동 장소</label>
+          <div class="flex gap-1.5">
+            <input type="text" id="locationInput" placeholder="예: 우리집 거실, 헬스장" value="홈트레이닝 존"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition">
+            <button type="button" onclick="detectCurrentLocation()" title="현재 위치 가져오기"
+              class="px-3 bg-slate-700 hover:bg-slate-600 text-cyan-400 rounded-xl flex items-center justify-center transition active:scale-95 shrink-0">
+              <i class="fa-solid fa-location-crosshairs"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- 목표 횟수 -->
+        <div>
+          <label class="block text-xs text-slate-400 mb-1.5 font-medium">목표 횟수 (회)</label>
+          <div class="flex items-center gap-1.5">
+            <input type="number" id="goalInput" value="15" min="1" max="9999" onchange="updateProgressUI()" oninput="updateProgressUI()"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-sm font-bold text-cyan-400 focus:outline-none focus:border-cyan-400 transition">
+            <button type="button" onclick="adjustGoal(5)" class="px-2.5 py-2 bg-slate-700 hover:bg-slate-600 text-xs font-bold rounded-xl text-slate-200 transition active:scale-95">+5</button>
+            <button type="button" onclick="adjustGoal(10)" class="px-2.5 py-2 bg-slate-700 hover:bg-slate-600 text-xs font-bold rounded-xl text-slate-200 transition active:scale-95">+10</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 센서 민감도 3단계 (BLE 1바이트 명령 '1' / '2' / '3') -->
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <label class="block text-xs text-slate-400 font-medium">센서 민감도</label>
+          <span id="sensitivityHint" class="text-[11px] text-cyan-400/80">손목·팔뚝 착용 맨몸/덤벨 운동</span>
+        </div>
+        <div id="sensitivityGroup" class="grid grid-cols-3 gap-1.5">
+          <button type="button" data-level="1" onclick="selectSensitivity(1)" class="sens-btn py-2 rounded-xl border text-xs font-bold transition active:scale-95">1단계: 둔감</button>
+          <button type="button" data-level="2" onclick="selectSensitivity(2)" class="sens-btn py-2 rounded-xl border text-xs font-bold transition active:scale-95">2단계: 보통</button>
+          <button type="button" data-level="3" onclick="selectSensitivity(3)" class="sens-btn py-2 rounded-xl border text-xs font-bold transition active:scale-95">3단계: 민감</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 실시간 카운터 & 진행률 대시보드 -->
+    <section id="counterCard" class="bg-gradient-to-b from-slate-800 to-slate-800/90 border border-slate-700 rounded-3xl p-6 shadow-2xl text-center relative overflow-hidden transition-all duration-300">
+      
+      <!-- 목표 달성 축하 배지 (달성 시 표시) -->
+      <div id="goalAchievedBanner" class="hidden mb-3 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-xs font-bold">
+        <i class="fa-solid fa-trophy text-amber-400"></i>
+        <span>목표 달성 완료! 훌륭합니다!</span>
+      </div>
+
+      <p class="text-xs font-semibold text-slate-400 tracking-wide" id="currentExerciseLabel">현재 측정 중: 자유 운동</p>
+
+      <!-- 메인 카운트 숫자 -->
+      <div class="my-3 flex items-baseline justify-center gap-2">
+        <span id="countDisplay" class="text-7xl sm:text-8xl font-black tracking-tighter text-white select-none">0</span>
+        <span class="text-lg font-bold text-slate-400">/ <span id="goalTargetLabel">15</span>회</span>
+      </div>
+
+      <!-- 프로그레스 바 -->
+      <div class="w-full bg-slate-900/90 h-3.5 rounded-full overflow-hidden p-0.5 border border-slate-700/80 mb-2">
+        <div id="progressBar" class="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400 rounded-full transition-all duration-300" style="width: 0%"></div>
+      </div>
+      <div class="flex justify-between text-[11px] font-semibold text-slate-400 mb-6">
+        <span id="progressPercentText">달성률 0%</span>
+        <span id="remainingText">목표까지 15회 남음</span>
+      </div>
+
+      <!-- 시뮬레이션 테스트 버튼 & 리셋 버튼 -->
+      <div class="grid grid-cols-3 gap-2.5">
+        <button type="button" onclick="resetCounter()" class="col-span-1 py-3.5 rounded-2xl bg-slate-700/80 hover:bg-slate-700 text-slate-300 font-bold text-sm flex items-center justify-center gap-1.5 transition active:scale-95">
+          <i class="fa-solid fa-rotate-left"></i> 초기화
+        </button>
+        <button type="button" onclick="incrementCount()" class="col-span-2 py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-extrabold text-base shadow-lg shadow-cyan-500/25 flex items-center justify-center gap-2 transition active:scale-95">
+          <i class="fa-solid fa-plus-circle text-lg"></i> 운동 1회 카운트 (테스트)
+        </button>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-2.5">
+        * Smart Counter 기기 연결 시 센서 신호에 따라 자동으로 숫자가 올라갑니다.
+      </p>
+    </section>
+
+    <!-- 3. 기록 저장 및 즉시 공유 액션 바 -->
+    <section class="grid grid-cols-2 gap-3">
+      <button type="button" onclick="saveWorkoutRecord()" class="py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition active:scale-95">
+        <i class="fa-solid fa-floppy-disk"></i> 운동 기록 저장
+      </button>
+      <button type="button" onclick="openShareModalCurrent()" class="py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm flex items-center justify-center gap-2 transition active:scale-95">
+        <i class="fa-solid fa-share-nodes text-cyan-400"></i> 인증카드 공유
+      </button>
+    </section>
+
+    <!-- 4. 운동 기록 통계 그래프 (Chart.js) -->
+    <section class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3 shadow-lg">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-chart-column text-cyan-400"></i> 운동 기록 그래프
+        </h2>
+        <select id="chartFilterSelect" onchange="renderWorkoutChart()" class="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded-lg px-2.5 py-1 focus:outline-none focus:border-cyan-400">
+          <option value="ALL">전체 종목 추이</option>
+        </select>
+      </div>
+      <div class="relative w-full h-52 bg-slate-900/60 rounded-xl p-2 border border-slate-800">
+        <canvas id="workoutChartCanvas"></canvas>
+      </div>
+    </section>
+
+    <!-- 5. 저장된 운동 일지 리스트 -->
+    <section class="bg-slate-800/60 border border-slate-700/70 rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-clock-rotate-left text-cyan-400"></i> 나의 운동 기록 일지
+          <span id="recordCountBadge" class="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">0</span>
+        </h2>
+        <button type="button" onclick="clearAllRecords()" class="text-xs text-slate-400 hover:text-rose-400 transition">
+          전체 삭제
+        </button>
+      </div>
+
+      <!-- 기록 목록 컨테이너 -->
+      <div id="historyList" class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+        <!-- JS로 렌더링됨 -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 인증 카드 생성 및 공유 모달 -->
+  <div id="shareModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white flex items-center gap-2">
+          <i class="fa-solid fa-award text-amber-400"></i> 운동 인증 카드 공유
+        </h3>
+        <button onclick="closeShareModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- HTML5 Canvas로 그려진 고화질 인증 카드 미리보기 -->
+      <div class="rounded-2xl overflow-hidden border border-slate-700 shadow-lg bg-slate-950 flex justify-center">
+        <canvas id="shareCanvas" class="w-full h-auto block"></canvas>
+      </div>
+
+      <!-- 공유 액션 버튼들 -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="downloadShareImage()" class="py-3 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95">
+          <i class="fa-solid fa-download"></i> 이미지 저장
+        </button>
+        <button onclick="shareNativeOrCopy()" class="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95">
+          <i class="fa-solid fa-paper-plane"></i> SNS / 텍스트 공유
+        </button>
+      </div>
+      <button onclick="copyRecordText()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs flex items-center justify-center gap-1.5 transition">
+        <i class="fa-regular fa-copy"></i> 기록 텍스트 클립보드 복사
+      </button>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 메시지 박스 (alert 대체) -->
+  <div id="toastBox" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div id="toastContent" class="bg-slate-800 text-white border border-slate-600 px-4 py-2.5 rounded-full shadow-2xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap">
+      <i class="fa-solid fa-circle-info text-cyan-400"></i>
+      <span id="toastMessage">알림 메시지</span>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. 전역 상태 변수 및 BLE 설정
+    // ==========================================
+    // HM-10 (BLE) 표준 UART 서비스 / 특성 (0xFFE0 / 0xFFE1)
+    const SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb";
+    const CHARACTERISTIC_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb";
+
+    let currentCount = 0;
+    let goalAchievedTriggered = false;
+    let isBleConnected = false;
+    let bleDevice = null;
+    let bleCharacteristic = null; // HM-10 0xFFE1 특성 (리셋 명령 'R' 전송용)
+    let isVirtualBleMode = false; // 미리보기(iframe) 환경용 가상 BLE 모드 상태
+    let virtualBleTimer = null;   // 가상 센서 자동 카운트 타이머
+    let currentShareData = null; // 현재 모달에 띄울 공유 데이터
+    let workoutChartInstance = null; // Chart.js 인스턴스
+
+    // 초기 샘플 기록 데이터 (사용자가 처음 열었을 때 그래프와 일지를 바로 볼 수 있도록 제공)
+    const SAMPLE_RECORDS = [
+      {
+        id: 1700000000001,
+        datetime: "2026. 11. 21. 오후 06:20",
+        exercise: "푸쉬업",
+        location: "우리집 거실",
+        count: 20,
+        goal: 20,
+        achieved: true
+      },
+      {
+        id: 1700000000002,
+        datetime: "2026. 11. 22. 오전 10:15",
+        exercise: "턱걸이",
+        location: "근린공원 철봉",
+        count: 12,
+        goal: 15,
+        achieved: false
+      },
+      {
+        id: 1700000000003,
+        datetime: "2026. 11. 23. 오후 08:10",
+        exercise: "스쿼트",
+        location: "우리집 거실",
+        count: 40,
+        goal: 30,
+        achieved: true
+      },
+      {
+        id: 1700000000004,
+        datetime: "2026. 11. 24. 오후 07:30",
+        exercise: "푸쉬업",
+        location: "우리집 거실",
+        count: 30,
+        goal: 30,
+        achieved: true
+      }
+    ];
+
+    // ==========================================
+    // 2. 초기화 및 기본 이벤트 바인딩
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!localStorage.getItem('smart_workout_records')) {
+        localStorage.setItem('smart_workout_records', JSON.stringify(SAMPLE_RECORDS));
+      }
+      updateRecentExerciseTags();
+      updateChartFilterOptions();
+      renderWorkoutChart();
+      renderHistoryList();
+      updateProgressUI();
+      renderSensitivityButtons();
+    });
+
+    // ==========================================
+    // 3. 운동 종목 자유 입력, 장소, 목표 제어
+    // ==========================================
+    function handleExerciseInput() {
+      const val = document.getElementById('exerciseInput').value.trim();
+      document.getElementById('currentExerciseLabel').innerText = `현재 측정 중: ${val || '자유 운동'}`;
+    }
+
+    function clearExerciseInput() {
+      const input = document.getElementById('exerciseInput');
+      input.value = '';
+      input.focus();
+      handleExerciseInput();
+    }
+
+    function applyQuickExercise(name) {
+      document.getElementById('exerciseInput').value = name;
+      handleExerciseInput();
+    }
+
+    // 사용자가 기록했던 운동 종목들을 추출해 빠른 선택 태그로 표시
+    function updateRecentExerciseTags() {
+      const records = getRecords();
+      const uniqueExercises = [...new Set(records.map(r => r.exercise))].slice(0, 6);
+      const container = document.getElementById('recentExerciseTags');
+
+      if (uniqueExercises.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+
+      container.innerHTML = `<span class="text-[11px] text-slate-500 self-center mr-1">최근 기록:</span>` +
+        uniqueExercises.map(ex => `
+          <button type="button" onclick="applyQuickExercise('${escapeHTML(ex)}')" 
+            class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-700/70 hover:bg-slate-600 text-slate-300 border border-slate-600/50 transition active:scale-95">
+            ${escapeHTML(ex)}
+          </button>
+        `).join('');
+    }
+
+    function adjustGoal(delta) {
+      const goalInput = document.getElementById('goalInput');
+      const currentVal = parseInt(goalInput.value) || 0;
+      goalInput.value = Math.max(1, currentVal + delta);
+      updateProgressUI();
+    }
+
+    function detectCurrentLocation() {
+      if (!navigator.geolocation) {
+        showToast("이 브라우저는 위치 정보를 지원하지 않습니다.");
+        return;
+      }
+      showToast("현재 위치를 확인하는 중입니다...");
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=ko`);
+            const data = await res.json();
+            const addr = data.address;
+            const shortLoc = addr.suburb || addr.neighbourhood || addr.borough || addr.city || "현재 위치";
+            document.getElementById('locationInput').value = `${shortLoc} (GPS)`;
+            showToast(`위치가 '${shortLoc}'(으)로 설정되었습니다.`);
+          } catch (e) {
+            document.getElementById('locationInput').value = `위도 ${latitude.toFixed(3)}, 경도 ${longitude.toFixed(3)}`;
+            showToast("GPS 좌표로 위치가 입력되었습니다.");
+          }
+        },
+        () => {
+          showToast("위치 권한이 거부되었거나 가져올 수 없습니다.");
+        },
+        { timeout: 6000 }
+      );
+    }
+
+    // ==========================================
+    // 4. 카운터 증가, 진행률 업데이트 및 목표 달성 효과
+    // ==========================================
+    function incrementCount() {
+      setCountValue(currentCount + 1);
+    }
+
+    function resetCounter() {
+      currentCount = 0;
+      document.getElementById('countDisplay').innerText = 0;
+      goalAchievedTriggered = false;
+      updateProgressUI();
+      showToast("카운터가 0으로 초기화되었습니다.");
+      sendResetToDevice();
+    }
+
+    // ==========================================
+    // BLE 1바이트 명령 전송 ('R' 리셋 / '1'·'2'·'3' 민감도)
+    // ==========================================
+    // Web Bluetooth 는 GATT 작업이 동시에 겹치면 "GATT operation already in progress" 오류가 나므로
+    // Promise 체인으로 직렬화해서 하나씩 순서대로 전송
+    let bleWriteQueue = Promise.resolve();
+
+    function isRealBleReady() {
+      return !isVirtualBleMode && bleCharacteristic &&
+             bleDevice && bleDevice.gatt && bleDevice.gatt.connected;
+    }
+
+    function sendBleCommand(cmdChar) {
+      if (!isRealBleReady()) return Promise.resolve(false);
+      const data = new TextEncoder().encode(cmdChar);
+      const job = bleWriteQueue.then(async () => {
+        if (!isRealBleReady()) return false;
+        if (bleCharacteristic.writeValueWithoutResponse) {
+          await bleCharacteristic.writeValueWithoutResponse(data);
+        } else {
+          await bleCharacteristic.writeValue(data); // 구형 브라우저 호환
+        }
+        return true;
+      });
+      bleWriteQueue = job.catch(() => {}); // 실패해도 다음 명령은 계속 전송되도록
+      return job;
+    }
+
+    // 실제 BLE 기기가 연결된 상태라면 HM-10(0xFFE1)으로 "R" 전송 → 아두이노 카운트도 0으로 초기화
+    async function sendResetToDevice() {
+      try {
+        await sendBleCommand("R");
+      } catch (error) {
+        console.error("리셋 명령 전송 실패:", error);
+        showToast("⚠️ 기기로 초기화 명령을 보내지 못했습니다.");
+      }
+    }
+
+    // ==========================================
+    // 센서 민감도 3단계 (localStorage 저장 + BLE 전송)
+    // ==========================================
+    const SENSITIVITY_STORAGE_KEY = 'smart_workout_sensitivity';
+    const SENSITIVITY_LEVELS = {
+      1: { name: '1단계: 둔감', hint: '버피·빠른 푸쉬업 등 반동이 큰 동작' },
+      2: { name: '2단계: 보통', hint: '손목·팔뚝 착용 맨몸/덤벨 운동' },
+      3: { name: '3단계: 민감', hint: '봉·바벨 부착, 느린 고중량 운동' }
+    };
+    let currentSensitivity = loadSensitivity();
+
+    function loadSensitivity() {
+      const saved = parseInt(localStorage.getItem(SENSITIVITY_STORAGE_KEY), 10);
+      return SENSITIVITY_LEVELS[saved] ? saved : 2; // 기본값: 2단계(보통)
+    }
+
+    function renderSensitivityButtons() {
+      document.querySelectorAll('#sensitivityGroup .sens-btn').forEach(btn => {
+        const selected = parseInt(btn.dataset.level, 10) === currentSensitivity;
+        btn.classList.toggle('bg-cyan-500/20', selected);
+        btn.classList.toggle('border-cyan-400', selected);
+        btn.classList.toggle('text-cyan-300', selected);
+        btn.classList.toggle('bg-slate-900/90', !selected);
+        btn.classList.toggle('border-slate-700', !selected);
+        btn.classList.toggle('text-slate-400', !selected);
+        btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      });
+      document.getElementById('sensitivityHint').innerText = SENSITIVITY_LEVELS[currentSensitivity].hint;
+    }
+
+    async function selectSensitivity(level) {
+      if (!SENSITIVITY_LEVELS[level]) return;
+      currentSensitivity = level;
+      localStorage.setItem(SENSITIVITY_STORAGE_KEY, String(level));
+      renderSensitivityButtons();
+
+      const name = SENSITIVITY_LEVELS[level].name;
+      if (!isRealBleReady()) {
+        showToast(`민감도 ${name} 선택됨 (기기 연결 시 자동 적용)`);
+        return;
+      }
+      try {
+        await sendBleCommand(String(level));
+        showToast(`📡 기기 민감도를 ${name}(으)로 변경했습니다.`);
+      } catch (error) {
+        console.error("민감도 명령 전송 실패:", error);
+        showToast("⚠️ 기기로 민감도 변경 명령을 보내지 못했습니다.");
+      }
+    }
+
+    function setCountValue(newVal) {
+      currentCount = Math.max(0, newVal);
+      const countEl = document.getElementById('countDisplay');
+      countEl.innerText = currentCount;
+
+      countEl.classList.remove('animate-pop');
+      void countEl.offsetWidth;
+      countEl.classList.add('animate-pop');
+
+      playBeepSound(false);
+      updateProgressUI();
+    }
+
+    function updateProgressUI() {
+      const goal = Math.max(1, parseInt(document.getElementById('goalInput').value) || 1);
+      document.getElementById('goalTargetLabel').innerText = goal;
+
+      const percent = Math.min(100, Math.round((currentCount / goal) * 100));
+      const remaining = Math.max(0, goal - currentCount);
+
+      document.getElementById('progressBar').style.width = `${percent}%`;
+      document.getElementById('progressPercentText').innerText = `달성률 ${percent}%`;
+      document.getElementById('remainingText').innerText = remaining > 0 ? `목표까지 ${remaining}회 남음` : `목표 초과 달성! (+${currentCount - goal}회)`;
+
+      const cardEl = document.getElementById('counterCard');
+      const bannerEl = document.getElementById('goalAchievedBanner');
+
+      if (currentCount >= goal) {
+        bannerEl.classList.remove('hidden');
+        cardEl.classList.add('goal-achieved-glow', 'border-emerald-500/60');
+        cardEl.classList.remove('border-slate-700');
+
+        if (!goalAchievedTriggered) {
+          goalAchievedTriggered = true;
+          triggerGoalCelebration();
+        }
+      } else {
+        bannerEl.classList.add('hidden');
+        cardEl.classList.remove('goal-achieved-glow', 'border-emerald-500/60');
+        cardEl.classList.add('border-slate-700');
+        goalAchievedTriggered = false;
+      }
+    }
+
+    function triggerGoalCelebration() {
+      playBeepSound(true);
+      if (typeof confetti === 'function') {
+        confetti({
+          particleCount: 80,
+          spread: 70,
+          origin: { y: 0.6 }
+        });
+      }
+      showToast("🎉 축하합니다! 설정한 목표 횟수를 달성했습니다!");
+    }
+
+    function playBeepSound(isFanfare) {
+      try {
+        if (typeof Tone === 'undefined') return;
+        if (Tone.context.state !== 'running') {
+          Tone.start();
+        }
+        const synth = new Tone.Synth().toDestination();
+        if (isFanfare) {
+          const now = Tone.now();
+          synth.triggerAttackRelease("C5", "16n", now);
+          synth.triggerAttackRelease("E5", "16n", now + 0.1);
+          synth.triggerAttackRelease("G5", "16n", now + 0.2);
+          synth.triggerAttackRelease("C6", "8n", now + 0.3);
+        } else {
+          synth.triggerAttackRelease("A5", "32n");
+        }
+      } catch (e) {
+        // 오디오 차단 시 무시
+      }
+    }
+
+    // ==========================================
+    // 5. 운동 기록 시각화 그래프 (Chart.js)
+    // ==========================================
+    function updateChartFilterOptions() {
+      const records = getRecords();
+      const selectEl = document.getElementById('chartFilterSelect');
+      const prevVal = selectEl.value;
+      const uniqueExercises = [...new Set(records.map(r => r.exercise))];
+
+      selectEl.innerHTML = `<option value="ALL">전체 종목 추이</option>` +
+        uniqueExercises.map(ex => `<option value="${escapeHTML(ex)}">${escapeHTML(ex)}</option>`).join('');
+
+      if (uniqueExercises.includes(prevVal)) {
+        selectEl.value = prevVal;
+      }
+    }
+
+    function renderWorkoutChart() {
+      const canvas = document.getElementById('workoutChartCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+
+      const filterExercise = document.getElementById('chartFilterSelect').value;
+      let records = getRecords();
+
+      if (filterExercise !== 'ALL') {
+        records = records.filter(r => r.exercise === filterExercise);
+      }
+
+      // 오래된 순서대로 정렬 후 최근 7개 기록만 추출
+      const recentRecords = [...records].reverse().slice(-7);
+
+      const labels = recentRecords.map(r => {
+        // 날짜 문자열에서 월/일 부분과 종목명 추출
+        const dateMatch = r.datetime.match(/(\d{1,2})\.\s*(\d{1,2})\./);
+        const dateShort = dateMatch ? `${dateMatch[1]}/${dateMatch[2]}` : r.datetime.slice(5, 10);
+        return `${dateShort} (${r.exercise})`;
+      });
+
+      const actualCounts = recentRecords.map(r => r.count);
+      const goalCounts = recentRecords.map(r => r.goal);
+
+      if (workoutChartInstance) {
+        workoutChartInstance.destroy();
+      }
+
+      workoutChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels.length ? labels : ['기록 없음'],
+          datasets: [
+            {
+              label: '달성 횟수 (회)',
+              data: actualCounts.length ? actualCounts : [0],
+              backgroundColor: 'rgba(56, 189, 248, 0.85)', // Cyan 400
+              borderColor: '#38bdf8',
+              borderWidth: 1,
+              borderRadius: 6,
+              barPercentage: 0.6
+            },
+            {
+              label: '목표 횟수 (회)',
+              data: goalCounts.length ? goalCounts : [0],
+              type: 'line',
+              borderColor: '#10b981', // Emerald 500
+              backgroundColor: 'rgba(16, 185, 129, 0.2)',
+              borderWidth: 2,
+              borderDash: [4, 4],
+              pointBackgroundColor: '#10b981',
+              pointRadius: 4,
+              tension: 0.2
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              labels: {
+                color: '#cbd5e1',
+                font: { size: 11, family: 'Noto Sans KR' }
+              }
+            },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              titleColor: '#f8fafc',
+              bodyColor: '#38bdf8',
+              borderColor: '#334155',
+              borderWidth: 1
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#94a3b8', font: { size: 10 } },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#94a3b8', font: { size: 10 }, stepSize: 5 },
+              grid: { color: 'rgba(51, 65, 85, 0.4)' }
+            }
+          }
+        }
+      });
+    }
+
+    // ==========================================
+    // 6. Smart Counter(HM-10) 웹 블루투스(BLE) 실제 연동 및 가상 모드 폴백
+    // ==========================================
+    async function toggleBLEConnection() {
+      // 이미 연결된 상태라면 연결 해제
+      if (isBleConnected) {
+        if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+          bleDevice.gatt.disconnect();
+        }
+        bleCharacteristic = null;
+        stopVirtualBleSimulation();
+        updateBleStatus(false);
+        showToast("블루투스 기기 연결이 해제되었습니다.");
+        return;
+      }
+
+      // 브라우저가 Web Bluetooth를 아예 지원하지 않는 경우 가상 모드로 즉시 전환
+      if (!navigator.bluetooth) {
+        startVirtualBleSimulation("브라우저 미지원으로 가상 BLE 모드로 연결합니다.");
+        return;
+      }
+
+      try {
+        showToast("주변의 Smart Counter(HM-10) 기기를 검색합니다...");
+        bleDevice = await navigator.bluetooth.requestDevice({
+          // 이름 대신 HM-10 UART 서비스(0xFFE0)로 검색 → HMSoft 등 기본 이름도 표시됨
+          filters: [{ services: [0xFFE0] }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener('gattserverdisconnected', () => {
+          bleCharacteristic = null;
+          updateBleStatus(false);
+          showToast("기기와의 블루투스 연결이 끊어졌습니다.");
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+        bleCharacteristic = characteristic; // 리셋 명령 전송에 재사용
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged', (event) => {
+          const rawValue = new TextDecoder().decode(event.target.value);
+          const parsedCount = parseInt(rawValue, 10);
+          if (!isNaN(parsedCount)) {
+            setCountValue(parsedCount);
+          }
+        });
+
+        isVirtualBleMode = false;
+        updateBleStatus(true, false);
+        showToast("✅ Smart Counter 측정기와 성공적으로 연결되었습니다!");
+
+        // 연결 직후 앱에서 선택해 둔 민감도를 기기에 1회 동기화 (아두이노는 부팅 시 항상 2단계)
+        try {
+          await sendBleCommand(String(currentSensitivity));
+        } catch (syncError) {
+          console.error("민감도 동기화 실패:", syncError);
+          showToast("⚠️ 기기 민감도 동기화에 실패했습니다. 단계 버튼을 다시 눌러주세요.");
+        }
+      } catch (error) {
+        // 미리보기(iframe) 권한 정책 차단(SecurityError) 또는 취소 시 가상 BLE 모드로 자동 전환
+        if (error.name === 'SecurityError' || (error.message && error.message.includes('permissions policy'))) {
+          startVirtualBleSimulation("미리보기 보안 정책으로 인해 [가상 Smart Counter]와 자동 연결됩니다!");
+        } else if (error.name === 'NotFoundError') {
+          // 사용자가 기기 선택창을 닫았을 때도 테스트를 위해 가상 연결 안내
+          startVirtualBleSimulation("실제 기기가 검색되지 않아 [가상 Smart Counter]로 연결합니다.");
+        } else {
+          updateBleStatus(false);
+          showToast("기기 연결이 취소되었습니다.");
+        }
+      }
+    }
+
+    // 미리보기 환경에서 실제 Smart Counter처럼 주기적으로 운동 신호를 보내주는 가상 시뮬레이터
+    function startVirtualBleSimulation(toastMsg) {
+      isVirtualBleMode = true;
+      updateBleStatus(true, true);
+      showToast(`🔗 ${toastMsg}`);
+
+      // 2.5초마다 센서에서 운동 1회 신호가 들어오는 것처럼 자동 시뮬레이션
+      virtualBleTimer = setInterval(() => {
+        const goal = Math.max(1, parseInt(document.getElementById('goalInput').value) || 1);
+        // 목표 달성 전까지만 자동 카운트 (목표 달성 후에는 멈춤)
+        if (currentCount < goal) {
+          incrementCount();
+        }
+      }, 2500);
+    }
+
+    function stopVirtualBleSimulation() {
+      isVirtualBleMode = false;
+      if (virtualBleTimer) {
+        clearInterval(virtualBleTimer);
+        virtualBleTimer = null;
+      }
+    }
+
+    function updateBleStatus(connected, isVirtual = false) {
+      isBleConnected = connected;
+      const indicator = document.getElementById('bleIndicator');
+      const statusText = document.getElementById('bleStatusText');
+      const modeBadge = document.getElementById('modeBadge');
+
+      if (connected) {
+        indicator.classList.remove('bg-amber-400');
+        indicator.classList.add('bg-emerald-400', 'animate-ping');
+        statusText.innerText = isVirtual ? "가상 기기 연결됨" : "Smart Counter 연결됨";
+        modeBadge.innerText = isVirtual ? "가상 BLE 자동 센서 모드 (2.5초 간격)" : "실시간 BLE 하드웨어 연동 중";
+        modeBadge.className = "text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium";
+      } else {
+        indicator.classList.remove('bg-emerald-400', 'animate-ping');
+        indicator.classList.add('bg-amber-400');
+        statusText.innerText = "기기 연결";
+        modeBadge.innerText = "시뮬레이션 테스트 모드";
+        modeBadge.className = "text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium";
+      }
+    }
+
+    // ==========================================
+    // 7. 기록 저장 및 히스토리 관리 (localStorage)
+    // ==========================================
+    function saveWorkoutRecord() {
+      const exerciseInputVal = document.getElementById('exerciseInput').value.trim();
+      if (!exerciseInputVal) {
+        showToast("운동 종목을 먼저 직접 입력해주세요!");
+        document.getElementById('exerciseInput').focus();
+        return;
+      }
+
+      if (currentCount === 0) {
+        showToast("운동 횟수가 0회입니다. 먼저 운동을 측정해주세요!");
+        return;
+      }
+
+      const location = document.getElementById('locationInput').value.trim() || "장소 미지정";
+      const goal = Math.max(1, parseInt(document.getElementById('goalInput').value) || 1);
+      const achieved = currentCount >= goal;
+
+      const now = new Date();
+      const datetimeStr = now.toLocaleString('ko-KR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+
+      const newRecord = {
+        id: Date.now(),
+        datetime: datetimeStr,
+        exercise: exerciseInputVal,
+        location: location,
+        count: currentCount,
+        goal: goal,
+        achieved: achieved
+      };
+
+      const records = getRecords();
+      records.unshift(newRecord);
+      localStorage.setItem('smart_workout_records', JSON.stringify(records));
+
+      updateRecentExerciseTags();
+      updateChartFilterOptions();
+      renderWorkoutChart();
+      renderHistoryList();
+      showToast(`✅ '${exerciseInputVal}' 기록이 저장되었습니다!`);
+
+      if (achieved) {
+        openShareModal(newRecord);
+      }
+    }
+
+    function getRecords() {
+      try {
+        return JSON.parse(localStorage.getItem('smart_workout_records') || '[]');
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function deleteRecord(id) {
+      const updated = getRecords().filter(r => r.id !== id);
+      localStorage.setItem('smart_workout_records', JSON.stringify(updated));
+      updateRecentExerciseTags();
+      updateChartFilterOptions();
+      renderWorkoutChart();
+      renderHistoryList();
+      showToast("기록이 삭제되었습니다.");
+    }
+
+    function clearAllRecords() {
+      const records = getRecords();
+      if (records.length === 0) return;
+      localStorage.setItem('smart_workout_records', '[]');
+      updateRecentExerciseTags();
+      updateChartFilterOptions();
+      renderWorkoutChart();
+      renderHistoryList();
+      showToast("모든 운동 기록이 초기화되었습니다.");
+    }
+
+    function renderHistoryList() {
+      const records = getRecords();
+      const listEl = document.getElementById('historyList');
+      document.getElementById('recordCountBadge').innerText = records.length;
+
+      if (records.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-8 text-slate-500 text-xs">
+            <i class="fa-regular fa-folder-open text-2xl mb-2 block"></i>
+            아직 저장된 운동 기록이 없습니다.<br>운동을 마친 후 [운동 기록 저장]을 눌러보세요!
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = records.map(rec => `
+        <div class="bg-slate-900/90 border ${rec.achieved ? 'border-emerald-500/40' : 'border-slate-700/80'} rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div class="space-y-1 min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-sm text-white">${escapeHTML(rec.exercise)}</span>
+              ${rec.achieved 
+                ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"><i class="fa-solid fa-trophy text-amber-400 mr-1"></i>목표달성</span>`
+                : `<span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">진행중 (${Math.round((rec.count/rec.goal)*100)}%)</span>`
+              }
+            </div>
+            <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <span><i class="fa-regular fa-calendar mr-1 text-slate-500"></i>${escapeHTML(rec.datetime)}</span>
+              <span><i class="fa-solid fa-location-dot mr-1 text-cyan-500"></i>${escapeHTML(rec.location)}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="text-right mr-1">
+              <div class="text-base font-black text-cyan-400">${rec.count}<span class="text-xs font-normal text-slate-400">/${rec.goal}회</span></div>
+            </div>
+            <button onclick='openShareModalById(${rec.id})' title="인증카드 공유" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 flex items-center justify-center transition">
+              <i class="fa-solid fa-share-nodes text-xs"></i>
+            </button>
+            <button onclick="deleteRecord(${rec.id})" title="삭제" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-rose-950 text-slate-400 hover:text-rose-400 flex items-center justify-center transition">
+              <i class="fa-solid fa-trash-can text-xs"></i>
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // ==========================================
+    // 8. 인증 카드(Canvas 이미지) 생성 및 공유 기능
+    // ==========================================
+    function openShareModalCurrent() {
+      const exercise = document.getElementById('exerciseInput').value.trim() || "자유 운동";
+      const location = document.getElementById('locationInput').value.trim() || "장소 미지정";
+      const goal = Math.max(1, parseInt(document.getElementById('goalInput').value) || 1);
+      const nowStr = new Date().toLocaleString('ko-KR', {
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+
+      openShareModal({
+        datetime: nowStr,
+        exercise: exercise,
+        location: location,
+        count: currentCount,
+        goal: goal,
+        achieved: currentCount >= goal
+      });
+    }
+
+    function openShareModalById(id) {
+      const rec = getRecords().find(r => r.id === id);
+      if (rec) openShareModal(rec);
+    }
+
+    function openShareModal(recordData) {
+      currentShareData = recordData;
+      document.getElementById('shareModal').classList.remove('hidden');
+      drawShareCardCanvas(recordData);
+    }
+
+    function closeShareModal() {
+      document.getElementById('shareModal').classList.add('hidden');
+    }
+
+    // HTML5 Canvas를 사용해 SNS 공유용 고화질 운동 인증샷 카드 렌더링
+    function drawShareCardCanvas(data) {
+      const canvas = document.getElementById('shareCanvas');
+      const ctx = canvas.getContext('2d');
+      
+      // 1:1 정사각형 고해상도 카드 (600x600)
+      canvas.width = 600;
+      canvas.height = 600;
+
+      // 배경 그라데이션
+      const bgGrad = ctx.createLinearGradient(0, 0, 600, 600);
+      if (data.achieved) {
+        bgGrad.addColorStop(0, '#0f172a');
+        bgGrad.addColorStop(0.5, '#064e3b');
+        bgGrad.addColorStop(1, '#0f172a');
+      } else {
+        bgGrad.addColorStop(0, '#0f172a');
+        bgGrad.addColorStop(0.5, '#1e3a8a');
+        bgGrad.addColorStop(1, '#0f172a');
+      }
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 600, 600);
+
+      // 장식용 원형 빛 번짐
+      ctx.beginPath();
+      ctx.arc(500, 100, 180, 0, Math.PI * 2);
+      ctx.fillStyle = data.achieved ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)';
+      ctx.fill();
+
+      // 외곽 테두리 프레임
+      ctx.strokeStyle = data.achieved ? 'rgba(52, 211, 153, 0.5)' : 'rgba(56, 189, 248, 0.4)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(24, 24, 552, 552);
+
+      // 상단 브랜드 타이틀
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 20px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('SMART WORKOUT COUNTER', 54, 76);
+
+      // 목표 달성 배지
+      if (data.achieved) {
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(54, 105, 190, 38);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px "Noto Sans KR", sans-serif';
+        ctx.fillText('🏆 GOAL ACHIEVED!', 68, 130);
+      } else {
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(54, 105, 175, 38);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px "Noto Sans KR", sans-serif';
+        ctx.fillText('💪 WORKOUT LOG', 68, 130);
+      }
+
+      // 운동 종목 이름
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 54px "Noto Sans KR", sans-serif';
+      ctx.fillText(data.exercise, 54, 225);
+
+      // 메인 횟수 표시
+      ctx.fillStyle = data.achieved ? '#34d399' : '#38bdf8';
+      ctx.font = '900 135px Inter, sans-serif';
+      ctx.fillText(`${data.count}`, 50, 365);
+
+      const countWidth = ctx.measureText(`${data.count}`).width;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 34px "Noto Sans KR", sans-serif';
+      ctx.fillText(`/ ${data.goal} 회`, 65 + countWidth, 365);
+
+      // 하단 구분선
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(54, 425);
+      ctx.lineTo(546, 425);
+      ctx.stroke();
+
+      // 일시 및 장소 정보
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 22px "Noto Sans KR", sans-serif';
+      ctx.fillText(`📅 일시: ${data.datetime}`, 54, 475);
+      ctx.fillText(`📍 장소: ${data.location}`, 54, 518);
+    }
+
+    // 이미지 파일(PNG) 다운로드
+    function downloadShareImage() {
+      const canvas = document.getElementById('shareCanvas');
+      const link = document.createElement('a');
+      link.download = `운동인증_${currentShareData.exercise}_${currentShareData.count}회.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+      showToast("인증 카드 이미지가 저장되었습니다!");
+    }
+
+    // Web Share API (모바일 네이티브 공유 시트) 또는 텍스트 복사 폴백
+    async function shareNativeOrCopy() {
+      if (!currentShareData) return;
+      const shareText = formatShareText(currentShareData);
+      const canvas = document.getElementById('shareCanvas');
+
+      if (navigator.share) {
+        try {
+          // 이미지 파일 첨부 공유 시도
+          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          const file = new File([blob], 'workout_record.png', { type: 'image/png' });
+
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title: '오늘의 운동 기록 인증',
+              text: shareText,
+              files: [file]
+            });
+            return;
+          } else {
+            await navigator.share({
+              title: '오늘의 운동 기록 인증',
+              text: shareText
+            });
+            return;
+          }
+        } catch (err) {
+          // 사용자가 공유 창을 닫은 경우 무시
+          if (err.name !== 'AbortError') {
+            copyRecordText();
+          }
+        }
+      } else {
+        copyRecordText();
+      }
+    }
+
+    function formatShareText(data) {
+      const statusEmoji = data.achieved ? "🏆 [목표 달성!]" : "💪 [운동 완료]";
+      return `${statusEmoji} 스마트 운동 측정기 기록\n` +
+             `• 종목: ${data.exercise}\n` +
+             `• 기록: ${data.count}회 / 목표 ${data.goal}회\n` +
+             `• 장소: ${data.location}\n` +
+             `• 일시: ${data.datetime}`;
+    }
+
+    // 클립보드 텍스트 복사 (iframe 환경 호환 execCommand 사용)
+    function copyRecordText() {
+      if (!currentShareData) return;
+      const text = formatShareText(currentShareData);
+      const tempInput = document.createElement('textarea');
+      tempInput.value = text;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast("운동 기록 텍스트가 클립보드에 복사되었습니다!");
+    }
+
+    // ==========================================
+    // 9. 유틸리티 함수 (토스트 알림 & XSS 방지)
+    // ==========================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      document.getElementById('toastMessage').innerText = msg;
+      box.classList.remove('opacity-0');
+      
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        box.classList.add('opacity-0');
+      }, 2800);
+    }
+
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
